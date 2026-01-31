@@ -8,6 +8,9 @@ use App\Models\TeacherProfile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use App\Models\ServiceRequest;
+use Illuminate\Support\Facades\Mail;
+use App\Mail\RequestStatusChanged;
+
 
 class TeacherDashboardController extends Controller
 {
@@ -96,6 +99,11 @@ class TeacherDashboardController extends Controller
     }
 
     $serviceRequest->update(['status' => 'accepted']);
+
+// إرسال إيميل للطالب
+Mail::to($serviceRequest->student->email)
+    ->send(new RequestStatusChanged($serviceRequest));
+
     return back()->with('success', 'Request accepted successfully.');
 }
 
@@ -112,6 +120,11 @@ public function rejectRequest(Request $request, ServiceRequest $serviceRequest)
     }
 
     $serviceRequest->update(['status' => 'rejected']);
+
+    // إرسال إيميل للطالب
+Mail::to($serviceRequest->student->email)
+    ->send(new RequestStatusChanged($serviceRequest));
+
     return back()->with('success', 'Request rejected successfully.');
 }
 
@@ -128,6 +141,11 @@ public function completeRequest(Request $request, ServiceRequest $serviceRequest
     }
 
     $serviceRequest->update(['status' => 'completed']);
+
+    // إرسال إيميل للطالب
+Mail::to($serviceRequest->student->email)
+    ->send(new RequestStatusChanged($serviceRequest));
+    
     return back()->with('success', 'Request marked as completed.');
 }
 

@@ -4,6 +4,14 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 
+use Illuminate\Support\Facades\Http;
+
+use App\Models\TeacherProfile;
+use App\Models\Subject;
+use App\Models\Branch;
+use App\Models\ServiceRequest;
+
+
 class ChatController extends Controller
 {
    public function send(Request $request)
@@ -13,6 +21,61 @@ class ChatController extends Controller
     ]);
 
     $userMessage = $request->message;
+
+
+ $user = $request->user();
+
+// ===== Context آمن من الداتابيس =====
+$context = [
+    'stats' => [
+        'approved_teachers_count' => TeacherProfile::where('status', 'approved')->count(),
+        'subjects' => Subject::orderBy('name')->pluck('name')->values(),
+        'branches' => Branch::orderBy('name')->pluck('name')->values(),
+    ],
+    'top_teachers' => TeacherProfile::where('status', 'approved')
+        ->with(['subject:id,name', 'branch:id,name'])
+        ->withCount('reviews')
+        ->withAvg('reviews', 'rating')
+        ->orderByRaw('COALESCE(reviews_avg_rating,0) DESC')
+        ->orderByDesc('reviews_count')
+        ->take(6)
+        ->get()
+        ->map(fn ($t) => [
+            'name' => $t->display_name,
+            'subject' => $t->subject?->name,
+            'branch' => $t->branch?->name,
+            'avg_rating' => round((float) $t->reviews_avg_rating, 2),
+            'reviews_count' => (int) $t->reviews_count,
+        ])
+        ->values(),
+];
+
+// ===== معلومات بسيطة عن المستخدم الحالي (إذا كان مسجّل دخول) =====
+if ($user) {
+    $context['user'] = [
+        'role' => $user->role,
+        'name' => $user->name,
+    ];
+
+    // لو Student: أعطيه هل عنده طلب نشط (بدون تفاصيل حساسة)
+    if ($user->role === 'student') {
+        $active = ServiceRequest::where('student_id', $user->id)
+            ->whereIn('status', ['pending', 'accepted'])
+            ->with('teacherProfile:id,display_name')
+            ->latest()
+            ->first();
+
+        $context['user']['active_request'] = $active ? [
+            'status' => $active->status,
+            'teacher' => $active->teacherProfile?->display_name,
+        ] : null;
+    }
+}
+
+$contextJson = json_encode($context, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+
+
+
 
     $systemPrompt = "You are Mentory Assistant.
 
@@ -39,18 +102,25 @@ Conversation style rules:
 
     $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
 
+  
     $payload = [
-        "contents" => [
-            [
-                "role" => "user",
-                "parts" => [
-                    ["text" => $systemPrompt . "\n\nUser: " . $userMessage]
+    "contents" => [
+        [
+            "role" => "user",
+            "parts" => [
+                [
+                    "text" =>
+                        $systemPrompt .
+                        "\n\nContext (JSON, trusted):\n" . $contextJson .
+                        "\n\nUser: " . $userMessage
                 ]
             ]
         ]
-    ];
+    ]
+];
 
-    $res = \Illuminate\Support\Facades\Http::timeout(20)->post($url, $payload);
+ $res = Http::timeout(20)->post($url, $payload);
+
 
     if (!$res->successful()) {
         return response()->json([
